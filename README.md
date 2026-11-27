@@ -30,5 +30,16 @@ npm run check   # parse all samples
 capture/live.sh
 ```
 
+## Live sessions (the app)
+
+`cd viewer && npm run dev`, open http://localhost:5173. Everything happens in
+the browser: the home page sets up the capture tool, **New session** picks a
+window (thumbnails; call apps first) or the entire screen, and the session
+workspace shows the call, its transcript and screen changes, the replica, and a
+whiteboard you share with an AI agent. Panes resize and toggle (keys 1-4),
+**Export** gives the transcript, whiteboard (PNG / board text), events and audio.
+**Connect an agent** explains how to bring in Copilot (or any MCP client); see
+`capture/README.md` for how the agent side works.
+
 Rendering synthetic scenes needs the DejaVu fonts (`apt install fonts-dejavu-core`,
 `brew install --cask font-dejavu`, or point `REPLICATOR_FONT_DIR` at a folder with them).

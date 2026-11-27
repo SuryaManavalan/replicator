@@ -54,12 +54,18 @@ export function classify(line: string): { id: string; kind: "node" | "edge"; ref
   return { error: "expected one shape, text or edge" };
 }
 
-export function apply(doc: Doc, author: string, ops: Op[]): { applied: number; errors: string[] } {
+/** `guard`: the doc version the author last read. Agent ops on elements the
+ * human changed after that are refused, so the human's edits always win. */
+export function apply(doc: Doc, author: string, ops: Op[], guard?: number): { applied: number; errors: string[] } {
   const errors: string[] = [];
   let applied = 0;
   const t = Date.now() / 1000;
+  const humanSince = (id: string) =>
+    guard !== undefined && doc.items.some((i) => i.id === id && i.author === "human" && i.v > guard);
+  const stale = (id: string) => `#${id} was changed by the human after your last read: read the whiteboard again`;
   for (const op of ops) {
     if (op?.op === "delete") {
+      if (humanSince(op.id)) { errors.push(stale(op.id)); continue; }
       const gone = doc.items.filter((i) => i.id === op.id || (i.kind === "edge" && edgeTouches(i, op.id)));
       if (!gone.length) { errors.push(`delete ${op.id}: no such element`); continue; }
       doc.items = doc.items.filter((i) => !gone.includes(i));
@@ -78,6 +84,7 @@ export function apply(doc: Doc, author: string, ops: Op[]): { applied: number; e
     const missing = c.refs.filter((r) => !known.has(r));
     if (missing.length) { errors.push(`${op.line.trim()}: no element ${missing.map((m) => "#" + m).join(", ")}`); continue; }
     const line = op.line.trim();
+    if (humanSince(c.id)) { errors.push(stale(c.id)); continue; }
     const old = doc.items.find((i) => i.id === c.id);
     if (old?.kind && old.kind !== c.kind) { errors.push(`${line}: #${c.id} is already used by a ${old.kind}`); continue; }
     if (old && old.line === line) continue;  // nothing changed
@@ -102,6 +109,16 @@ export class Whiteboards {
 
   private file(name: string) { return resolve(this.root, name, "whiteboard.json"); }
 
+  /** Start a session's whiteboard as a copy of another one's (continuing a design over several calls). */
+  copy(from: string, to: string) {
+    const src = this.get(from);
+    const doc: Doc = { ...emptyDoc(), w: src.w, h: src.h, items: src.items.map((i) => ({ ...i, v: 0 })) };
+    doc.log.push({ v: 0, t: Date.now() / 1000, author: "system", op: "upsert", id: `copied from ${from}` });
+    this.docs.set(to, doc);
+    mkdirSync(resolve(this.root, to), { recursive: true });
+    writeFileSync(this.file(to), JSON.stringify(doc, null, 1));
+  }
+
   get(name: string): Doc {
     let doc = this.docs.get(name);
     if (!doc) {
@@ -112,9 +129,9 @@ export class Whiteboards {
     return doc;
   }
 
-  edit(name: string, author: string, ops: Op[]) {
+  edit(name: string, author: string, ops: Op[], guard?: number) {
     const doc = this.get(name);
-    const res = apply(doc, author, ops);
+    const res = apply(doc, author, ops, guard);
     if (res.applied) {
       mkdirSync(resolve(this.root, name), { recursive: true });
       writeFileSync(this.file(name), JSON.stringify(doc, null, 1));

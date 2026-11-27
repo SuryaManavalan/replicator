@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import time
 from difflib import SequenceMatcher
@@ -31,6 +32,14 @@ from .video import run_frames, stamp
 LIVE = Path(__file__).resolve().parents[2] / "samples" / "live"
 
 
+def _alive(pid) -> bool:
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 class Session:
     """A capture session, possibly still being recorded."""
 
@@ -40,7 +49,10 @@ class Session:
         self.frames: list[tuple[float, str]] = []  # (t, file), in time order
         self._read = 0  # bytes of frames.jsonl already parsed
         self._img: tuple[str, object] | None = None
+        t0 = time.time()
         while not (path / "session.json").exists():
+            if time.time() - t0 > 120:  # the capture never started (bad option, permission denied)
+                raise SystemExit(f"{path}: no session started")
             time.sleep(poll)
         self.start = self.info()["start_epoch"]
 
@@ -53,7 +65,14 @@ class Session:
         return {}
 
     def ended(self) -> float | None:
-        return self.info().get("ended")
+        info = self.info()
+        if info.get("ended") is not None:
+            return info["ended"]
+        pid = info.get("pid")
+        if pid is not None and not _alive(pid):  # the capture died (crash, killed, Mac shut down): stop following
+            self._refresh()
+            return self.frames[-1][0] if self.frames else 0.0
+        return None
 
     def now(self) -> float:
         return time.time() - self.start

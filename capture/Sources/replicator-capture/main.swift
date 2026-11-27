@@ -4,7 +4,8 @@
 //
 // Usage: replicator-capture [options]
 //   (no target option)   pick a window, or 0 for the main display, from a list
-//   --list               list capturable windows and exit
+//   --list [--json] [--thumbnails DIR]   list capturable windows (JSON + PNG thumbnails for UIs)
+//   --title TEXT         session title (default: what is captured)
 //   --display            capture the main display
 //   --app NAME           capture the largest window of an app (e.g. "Microsoft Teams")
 //   --window ID          capture a window by id (see --list)
@@ -23,7 +24,9 @@
 
 import AVFoundation
 import Foundation
+import ImageIO
 import ScreenCaptureKit
+import UniformTypeIdentifiers
 
 struct Options {
     var list = false, display = false, mic = true, systemAudio = true, echoCancel = false
@@ -31,6 +34,7 @@ struct Options {
     var interval = 0.5, maxWidth = 1920, duration: Double?
     var engine = "apple", locale = "en-US"
     var whisperBin: String?, whisperModel: String?
+    var json = false, thumbnails: String?, title: String?
 
     static func parse(_ args: [String]) throws -> Options {
         var o = Options()
@@ -42,6 +46,9 @@ struct Options {
         while let a = it.next() {
             switch a {
             case "--list": o.list = true
+            case "--json": o.json = true
+            case "--thumbnails": o.thumbnails = try value(a)
+            case "--title": o.title = try value(a)
             case "--display": o.display = true
             case "--app": o.app = try value(a)
             case "--window": o.windowID = UInt32(try value(a))
@@ -150,6 +157,42 @@ func run() async throws {
     guard let main = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first else {
         throw CaptureError("no display found")
     }
+    if o.list && o.json {
+        // for the viewer's picker: targets as JSON, with thumbnails if asked
+        var out: [[String: Any]] = [["kind": "display", "id": main.displayID, "app": "Entire screen",
+                                     "title": "Main display", "size": [main.width, main.height]]]
+        for w in candidateWindows(content) {
+            out.append(["kind": "window", "id": w.windowID, "app": w.owningApplication?.applicationName ?? "",
+                        "bundle": w.owningApplication?.bundleIdentifier ?? "", "title": w.title ?? "",
+                        "size": [Int(w.frame.width), Int(w.frame.height)]])
+        }
+        if let dir = o.thumbnails {
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            let windows = Dictionary(uniqueKeysWithValues: candidateWindows(content).map { ($0.windowID, $0) })
+            for item in out {
+                let filter: SCContentFilter
+                if item["kind"] as? String == "display" {
+                    filter = SCContentFilter(display: main, excludingApplications: [], exceptingWindows: [])
+                } else if let w = windows[item["id"] as! UInt32] {
+                    filter = SCContentFilter(desktopIndependentWindow: w)
+                } else { continue }
+                let cfg = SCStreamConfiguration()
+                let r = filter.contentRect
+                cfg.width = 480
+                cfg.height = max(2, Int(480 * r.height / max(r.width, 1)))
+                cfg.showsCursor = false
+                guard let img = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) else { continue }
+                let url = URL(fileURLWithPath: dir).appendingPathComponent("\(item["kind"]!)-\(item["id"]!).png")
+                if let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) {
+                    CGImageDestinationAddImage(dest, img, nil)
+                    CGImageDestinationFinalize(dest)
+                }
+            }
+        }
+        let data = try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])
+        print(String(data: data, encoding: .utf8)!)
+        return
+    }
     if o.list {
         print(String(format: "%8@  %@", "display", "main display (\(main.width)x\(main.height))  → --display"))
         for w in candidateWindows(content) { print(String(format: "%8d  %@", w.windowID, windowLabel(w))) }
@@ -158,8 +201,9 @@ func run() async throws {
     let target = try chooseTarget(o, content, main: main)
     let dir = o.out.map { URL(fileURLWithPath: $0) } ?? defaultOut()
     let session = try Session(dir: dir, info: [
-        "target": target.describe, "interval": o.interval, "engine": o.engine, "locale": o.locale,
+        "target": target.describe, "title": o.title ?? target.label, "interval": o.interval, "engine": o.engine, "locale": o.locale,
         "speakers": (o.systemAudio ? ["them"] : []) + (o.mic ? ["me"] : []),
+        "pid": Int(ProcessInfo.processInfo.processIdentifier),
     ])
     log("capturing \(target.label)\n  -> \(dir.path)")
 
@@ -197,7 +241,7 @@ func run() async throws {
         reason = r
         break
     }
-    _ = sources
+    withExtendedLifetime(sources) {}  // the optimizer would otherwise free the signal sources while we wait
     log(reason + "…")
     let duration = session.now
     await capture.stop()

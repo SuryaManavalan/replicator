@@ -8,6 +8,7 @@ board stream, with what was said merged in as `SAY` events.
 Requires macOS 26 (SpeechAnalyzer) and Swift 6 (Xcode or the Command Line Tools).
 
 ```sh
+# easiest: the viewer (cd viewer && npm run dev) → New session; or from a terminal:
 capture/live.sh                          # asks: a window, or 0 for the main display
 capture/live.sh --app "Microsoft Teams"  # the largest Teams window
 capture/live.sh --display --duration 600
@@ -71,23 +72,40 @@ All times are seconds since the session started, one clock for screen and both a
 
 ## Agent on the call (MCP)
 
-`pipeline/replicator/mcp_server.py` is a dependency-free MCP server (stdio) that
-lets any agent follow a session and work on its shared whiteboard. VS Code
-picks it up from `.vscode/mcp.json`. In Copilot Chat (agent mode), run the
-`/live-whiteboard` prompt (`.github/prompts/`), or just ask "connect to the
-live stream of the screen capture". Claude Code: `claude mcp add replicator --
-python3 pipeline/replicator/mcp_server.py`.
+`pipeline/replicator/mcp_server.py` is a dependency-free MCP server (stdio).
+VS Code loads it from `.vscode/mcp.json`; in Copilot Chat (agent mode) send
+`/live-whiteboard`, or just "connect to the live stream of the screen capture".
+Claude Code: `claude mcp add replicator -- python3 pipeline/replicator/mcp_server.py`.
 
 | tool | |
 |---|---|
-| `live_sessions` | sessions, recording or ended |
-| `live_stream` | events after `since` (board Δ + `SAY`), long-polls up to `wait` s |
-| `live_screen` | what's on screen now (`state.board`) |
-| `whiteboard_read` | the shared whiteboard, each element tagged `# by human/agent` |
-| `whiteboard_edit` | upsert / delete elements (board syntax, every element has an `#id`) |
+| `live_status` | the current call (recording / ended / interrupted), recent ones, the user's controls, what to do next |
+| `live_stream` | what happened since the agent last looked: messages from the user, screen Δ, `SAY` lines; long-polls |
+| `live_screen` | the screen now (`state.board`) |
+| `whiteboard_read` / `whiteboard_edit` | the shared whiteboard (board syntax, `#id`s, `# by human/agent`) |
+| `agent_note` | a note, question or end-of-call summary, shown in the session's Activity |
 
-The whiteboard is the right-hand pane of a `● live/…` session in the viewer
-(the viewer's dev server holds it, so it must be running; saved to
-`samples/live/NAME/whiteboard.json`). You and the agent edit it at the same
-time; elements merge one by one, last edit wins. Your shapes, text and arrows
-attached at both ends are shared; freehand strokes and loose arrows stay local.
+The agent never manages session names or cursors:
+
+- **Which call**: tools default to the call being recorded, else the newest.
+  Before any call starts, `live_stream` waits for one.
+- **Drops**: the agent's cursor is kept in the session (`agent.json`). A
+  restarted or reconnected agent calls `live_stream` and continues; if it missed
+  a lot it gets a digest (everything said + the screen now) instead of raw deltas.
+  The viewer shows its presence (connected / disconnected N min ago, and a
+  resume prompt to paste).
+- **End of call**: replies say so and ask for a summary. A later call (another
+  day, same chat) is picked up by the next `live_stream`; naming an old
+  session points to the new one. A new session can continue a previous whiteboard.
+- **The human stays in charge**: from the viewer they can pause the agent, make
+  the whiteboard read-only for it, or message it (delivered first on its next
+  look). Agent edits to elements the human changed since the agent's last read
+  are refused, so human edits always win.
+- **Crashes**: sessions record the capture's pid; a dead capture shows as
+  *interrupted*, and the board stream stops following it.
+
+Per session: `agent.json` (presence, cursor; written by the MCP server),
+`control.json` (pause, read-only, messages; written by the viewer),
+`agent-notes.jsonl`, `whiteboard.json`. The whiteboard lives in the viewer's
+dev server, which must be running. Shared from the canvas: shapes, text, and
+arrows attached at both ends; freehand strokes and loose arrows stay local.
