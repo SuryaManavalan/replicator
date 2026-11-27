@@ -7,6 +7,7 @@ Screenshot → whiteboard. Turns screen content into a text **board syntax** tha
 - `samples/synthetic/` — generated `NAME.png` + ground-truth `NAME.board` pairs (and `NAME.pred.board` converter output).
 - `viewer/` — React + Excalidraw: source image, live-editable syntax, rendered board, video playback.
 - `testdata/` — Playwright recorder for the web test set (see `testdata/README.md`).
+- `docs/CHANGES.md` — the live-call work: what is macOS-specific, what isn't, and the session format other platforms would implement.
 - `capture/` — macOS live capture: a window or the display, call audio + mic, on-device transcription (see `capture/README.md`).
 
 ## Run
