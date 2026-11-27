@@ -28,16 +28,24 @@ export function NewSession({ sessions, onClose, onStarted }: {
 
   const load = () => {
     setError(undefined);
-    setTargets(undefined);
     fetch("/api/targets").then(async (r) => {
       const d = await r.json();
       if (!r.ok) throw Object.assign(new Error(d.error), { permission: d.permission });
       setTargets(d);
+      // keep the choice if that window still exists; drop it if it closed
+      setPick((p) => p && (d as Target[]).find((t) => t.kind === p.kind && t.id === p.id));
       // default: a call app if one is open, else nothing chosen yet
       setPick((p) => p ?? (d as Target[]).find(isCall));
     }).catch((e) => setError({ text: e.message, permission: e.permission }));
   };
   useEffect(load, []);
+  // you often switch apps to open or arrange the window you want: re-list when you come back
+  useEffect(() => {
+    let last = Date.now();
+    const back = () => { if (Date.now() - last > 1500) { last = Date.now(); load(); } };
+    addEventListener("focus", back);
+    return () => removeEventListener("focus", back);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -110,6 +118,8 @@ export function NewSession({ sessions, onClose, onStarted }: {
               ))}
               {targets && !shown.length && <div className="muted pad">No window matches “{query}”.</div>}
             </div>
+            <p className="muted small">Not listed? Windows on another desktop, in full screen or minimized can't be captured:
+              bring the window onto this desktop and it shows up here.</p>
           </section>
           <section className="grid2">
             <label className="field">
