@@ -1,6 +1,7 @@
 // Board AST -> Excalidraw element skeletons (fed to convertToExcalidrawElements).
 
 import type { Board, BoardNode, EdgeNode, Geom, ShapeNode, Style } from "./parse";
+import { SIZES, shapeLabel, textLayout } from "./layout";
 
 export const LINE_HEIGHT = 1.25;
 const LABEL_SIZE = 20;
@@ -124,6 +125,7 @@ export function toSkeletons(board: Board, opts: RenderOptions): ConvertResult {
   const byLabel = new Map<string, ShapeNode[]>();
   const elemId = new Map<ShapeNode, string>();
   let counter = 0;
+  const frames: { n: ShapeNode; id: string; b: Box }[] = [];
 
   const common = (style: Style) => ({
     roughness: opts.sketchy ? 1 : 0,
@@ -191,8 +193,9 @@ export function toSkeletons(board: Board, opts: RenderOptions): ConvertResult {
     }
     if (n.type === "text") {
       const lines = n.text.split("\n");
-      // Excalidraw's fonts are wider than most screen fonts: also fit the width.
-      const fontSize = fitFont(n.text, n.geom?.w ?? 0, b.h / (lines.length * LINE_HEIGHT));
+      // wrapped and sized to fit its box (layout.ts: the same rule the agent is told)
+      const lay = textLayout(n.text, b, n.style, !!n.geom?.w);
+      const fontSize = lay.size;
       if (n.style.icon) {
         // [icon]: a small symbol just left of the text
         const s = Math.min(b.h / lines.length, 28) * 0.8;
@@ -203,7 +206,8 @@ export function toSkeletons(board: Board, opts: RenderOptions): ConvertResult {
         });
       }
       skeletons.push({
-        type: "text", ...(n.id ? { id: n.id } : {}), x: b.x, y: b.y, text: n.text, fontSize, fontFamily,
+        type: "text", ...(n.id ? { id: n.id, customData: { kind: "text", style: n.style, text: n.text, wrapped: lay.lines.join("\n"), size: lay.size, box: { w: b.w, h: b.h } } } : {}),
+        x: b.x, y: b.y, text: lay.lines.join("\n"), fontSize, fontFamily,
         // [?]: OCR wasn't sure — draw it greyed out
         strokeColor: n.style["?"] ? "#adb5bd" : color(STROKE, n.style.color) ?? "#1e1e1e",
       });
@@ -264,26 +268,46 @@ export function toSkeletons(board: Board, opts: RenderOptions): ConvertResult {
       n.children.forEach(visit);
       return;
     }
+    if (n.kind === "frame") {
+      // a titled section; its contents are whatever lies inside it (filled in below)
+      frames.push({ n, id, b });
+      n.children.forEach(visit);
+      return;
+    }
+    const note = n.kind === "note";
+    // pre-wrapped to the room this kind of shape has: Excalidraw would otherwise
+    // re-wrap the label and grow the shape to fit it
+    const lab = n.label ? shapeLabel(n, b, isContainer) : undefined;
     skeletons.push({
-      type: n.kind === "rect" ? "rectangle" : n.kind,
+      type: note || n.kind === "rect" ? "rectangle" : n.kind,
       id, x: b.x, y: b.y, width: b.w, height: b.h,
       ...common(n.style),
-      backgroundColor: fill ?? "transparent",
+      ...(note ? { strokeColor: color(STROKE, n.style.stroke) ?? "#e8b200", strokeWidth: 1, roundness: { type: 3 } } : {}),
+      backgroundColor: fill ?? (note ? FILL.yellow : "transparent"),
       fillStyle: "solid",
-      label: n.label
+      // what the board said, so an edit by hand can be written back as the same statement
+      ...(n.id ? { customData: { kind: n.kind, style: n.style, label: n.label, wrapped: lab?.lines.join("\n") } } : {}),
+      label: lab
         ? {
-            text: n.label, fontFamily,
-            fontSize: isContainer
-              ? LABEL_SIZE
-              : fitFont(n.label, b.w - 16, Math.min(LABEL_SIZE, (b.h * 0.7) / (n.label.split("\n").length * LINE_HEIGHT))),
-            textAlign: isContainer ? "left" : "center",
-            verticalAlign: isContainer ? "top" : "middle",
+            text: lab.lines.join("\n"), fontFamily, fontSize: lab.size,
+            ...(note ? { strokeColor: "#1e1e1e" } : {}),  // dark text on the sticky note, not its border colour
+            textAlign: isContainer || note ? "left" : "center",
+            verticalAlign: isContainer || note ? "top" : "middle",
           }
         : undefined,
     });
     n.children.forEach(visit);
   };
   board.items.forEach(visit);
+
+  // frames hold the elements that lie inside them (drawn on top of nothing: frames go last)
+  for (const f of frames) {
+    const inside = (k: Skeleton) => typeof k.x === "number" && typeof k.width === "number" && k.id && k.type !== "arrow" &&
+      k.x >= f.b.x - 2 && k.y >= f.b.y - 2 && k.x + k.width <= f.b.x + f.b.w + 2 && k.y + k.height <= f.b.y + f.b.h + 2;
+    const kids = skeletons.filter(inside).map((k) => k.id);
+    skeletons.push({ type: "frame", id: f.id, x: f.b.x, y: f.b.y, width: f.b.w, height: f.b.h, name: f.n.label ?? "",
+      children: kids, ...(f.n.id ? { customData: { kind: "frame", style: f.n.style } } : {}) });
+  }
 
   const resolve = (e: EdgeNode, ref: EdgeNode["src"]): ShapeNode | undefined => {
     if ("id" in ref) {
@@ -325,7 +349,7 @@ export function toSkeletons(board: Board, opts: RenderOptions): ConvertResult {
       end: { id: elemId.get(z) },
       startArrowhead: e.kind === "<-" || e.kind === "<->" ? "arrow" : null,
       endArrowhead: e.kind === "->" || e.kind === "<->" ? "arrow" : null,
-      label: e.label ? { text: e.label, fontSize: 16, fontFamily } : undefined,
+      label: e.label ? { text: e.label, fontSize: SIZES.edge, fontFamily } : undefined,
     });
   }
 

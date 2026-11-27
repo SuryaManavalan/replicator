@@ -17,12 +17,14 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import {
-  appendFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
+  appendFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, resolve, sep } from "node:path";
 import type { ViteDevServer } from "vite";
+import { checkBoard } from "../src/board/layout";
+import { parse } from "../src/board/parse";
 import { render, Whiteboards } from "./whiteboard";
 
 const repo = resolve(__dirname, "../..");
@@ -292,11 +294,26 @@ export function liveApi() {
       send(res, 200, names);
       return true;
     }
+    // the whiteboard as the human sees it: a PNG the viewer uploads after each change
+    const snap = path.match(/^\/live\/([\w.-]+)\/whiteboard\/snapshot$/);
+    if (snap && m === "POST" && existsSync(resolve(live, snap[1]))) {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      req.on("data", (c: Buffer) => { size += c.length; if (size < 20_000_000) chunks.push(c); });
+      await new Promise((ok) => req.on("end", ok));
+      const dir = resolve(live, snap[1]);
+      writeFileSync(resolve(dir, ".whiteboard.png.tmp"), Buffer.concat(chunks));
+      renameSync(resolve(dir, ".whiteboard.png.tmp"), resolve(dir, "whiteboard.png"));
+      writeJson(resolve(dir, "whiteboard.png.json"), { version: Number(url.searchParams.get("v") ?? 0), epoch: Date.now() / 1000 });
+      send(res, 200, { ok: true });
+      return true;
+    }
     const wb = path.match(/^\/live\/([\w.-]+)\/whiteboard$/);
     if (wb) {
       if (m === "GET") {
         const doc = boards.get(wb[1]);
-        send(res, 200, { version: doc.version, text: render(doc), items: doc.items, log: doc.log.slice(-200) });
+        const text = render(doc);
+        send(res, 200, { version: doc.version, text, items: doc.items, log: doc.log.slice(-200), issues: checkBoard(parse(text)) });
         return true;
       }
       if (m === "POST") {

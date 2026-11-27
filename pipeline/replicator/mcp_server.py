@@ -36,6 +36,20 @@ VIEWER = os.environ.get("REPLICATOR_VIEWER", "http://localhost:5173").rstrip("/"
 STAMP = re.compile(r"@(\d+):(\d+(?:\.\d+)?)")
 CLIENT = {"name": "agent"}  # filled from initialize
 
+LAYOUT = (
+    "How the board renders (follow this and it looks like you expect): a 1000-wide board, origin top-left, growing "
+    "downward as needed; nothing renders outside the given @X,Y WxH. Kinds: `rect`/`ellipse`/`diamond` (label centred), "
+    "`note` (a sticky note: text top-left, for definitions and explanations; yellow unless fill=), `frame` (a titled "
+    "section: the title is drawn above its top edge; it holds whatever lies inside it), text `#id \"…\" @X,Y WxH` "
+    "(wraps to W). Text never overflows: it is wrapped and shrunk to fit its box (labels from 20px, notes 16px, "
+    "edge labels 14px; [size=N] fixes it), so if a box is too small the text just gets tiny. Room for a label: rect/note "
+    "the whole box minus ~10px; ellipse only ~71% of width and height; diamond only HALF the width and height, so "
+    "diamonds and circles need short labels or big shapes. Rough sizes at 14-16px: ~7-8px per character, ~20px per "
+    "line (a 240px-wide note fits ~30 chars a line; 4 lines need ~100px). Edges are straight lines from border to "
+    "border, centre to centre, with the label at the middle; they cross anything in between, so keep connected shapes "
+    "close and in line, and nothing between them. Leave >= 20px between elements."
+)
+
 SESSION = {"type": "string", "description": "session name; omit to use the call being recorded (or the newest)"}
 TOOLS = [
     {"name": "live_status",
@@ -56,7 +70,14 @@ TOOLS = [
     {"name": "live_screen", "description": "What is on the shared screen right now, as a board (text, shapes, tables, code, with positions).",
      "inputSchema": {"type": "object", "properties": {"session": SESSION}}},
     {"name": "whiteboard_read",
-     "description": "The shared whiteboard in board syntax; each element is tagged `# by human` or `# by agent`. Read it before editing.",
+     "description": "The shared whiteboard in board syntax; each element is tagged `# by human` or `# by agent`, then the "
+                    "layout problems a reader would see. Read it before editing.",
+     "inputSchema": {"type": "object", "properties": {"session": SESSION}}},
+    {"name": "whiteboard_view",
+     "description": "LOOK at the whiteboard: a picture of it exactly as the user sees it (including their freehand drawing), "
+                    "plus the layout problems (text squeezed or not fitting, overlaps, edges running through shapes or "
+                    "with labels longer than the arrow), each with the size that would fix it. Use it after a batch of "
+                    "edits and fix what looks wrong.",
      "inputSchema": {"type": "object", "properties": {"session": SESSION}}},
     {"name": "whiteboard_edit",
      "description": "Edit the whiteboard the user sees and edits too. Each op is {\"op\":\"upsert\",\"line\":STATEMENT} "
@@ -64,8 +85,10 @@ TOOLS = [
                     "one per op, every element with an #id: `rect #api \"API Gateway\" @400,200 200x80 [fill=blue]`, "
                     "`ellipse #db \"Postgres\" @700,200 180x90`, `diamond #ok \"Valid?\" @...`, `#note1 \"free text\" @x,y WxH`, "
                     "edges `#api -> #db : \"SQL\"` (also <-, <->, --; both ends must exist). Board 1000x700, origin top-left. "
-                    "Styles: fill=/stroke= gray red pink violet blue cyan teal green yellow orange, dashed. Ops on elements "
-                    "the user changed after your last whiteboard_read are refused: read again, then build around their change.",
+                    "Styles: fill=/stroke= gray red pink violet blue cyan teal green yellow orange, dashed, size=N. Also "
+                    "`note #id \"text\" @…` and `frame #id \"Section title\" @…`. " + LAYOUT + " Ops on elements "
+                    "the user changed after your last whiteboard_read are refused: read again, then build around their change. "
+                    "The reply lists layout problems with what you just edited: fix them.",
      "inputSchema": {"type": "object", "required": ["ops"], "properties": {
          "session": SESSION,
          "ops": {"type": "array", "items": {"type": "object", "properties": {
@@ -298,6 +321,18 @@ def http(method: str, path: str, body: dict | None = None) -> dict:
         raise ValueError(f"the replicator viewer isn't running at {VIEWER} ({e.reason}); ask the user to open it")
 
 
+def issue_lines(d: dict, ids: set | None = None, limit: int = 25) -> list[str]:
+    iss = d.get("issues", [])
+    if ids is not None:
+        iss = [i for i in iss if i.get("id") in ids or any(f"#{x}" in i["message"].split(":")[0] for x in ids)]
+    if not iss:
+        return []
+    out = [f"layout problems ({len(iss)}):"] + [f"- {i['message']}" for i in iss[:limit]]
+    if len(iss) > limit:
+        out.append(f"- … {len(iss) - limit} more (whiteboard_view)")
+    return out
+
+
 def t_whiteboard_read(a):
     p = resolve(a.get("session"))
     d = http("GET", f"/live/{p.name}/whiteboard")
@@ -311,7 +346,28 @@ def t_whiteboard_read(a):
         lines += [""] + [f"{i['line']}  # by {i['author']}" for i in edges]
     if not d.get("items"):
         lines.append("# (empty)")
-    return "\n".join(lines)
+    probs = issue_lines(d)
+    return "\n".join(lines + ([""] + probs if probs else []))
+
+
+def t_whiteboard_view(a):
+    p = resolve(a.get("session"))
+    d = http("GET", f"/live/{p.name}/whiteboard")
+    touch(p, "whiteboard_view", read_version=d.get("version", 0))
+    probs = issue_lines(d, limit=60)
+    text = [f"whiteboard of {p.name}, version {d.get('version', 0)}, {len(d.get('items', []))} elements"]
+    img, meta = p / "whiteboard.png", read_json(p / "whiteboard.png.json", {})
+    content = []
+    if img.exists():
+        import base64
+        content.append({"type": "image", "data": base64.b64encode(img.read_bytes()).decode(), "mimeType": "image/png"})
+        if meta.get("version", 0) < d.get("version", 0):
+            text.append(f"(the picture is of version {meta.get('version')}: the viewer hasn't redrawn your latest edits yet; "
+                        "look again in a few seconds)")
+    else:
+        text.append("(no picture yet: it comes from the user's viewer; ask them to open this session there)")
+    text += probs or ["no layout problems found"]
+    return content + [{"type": "text", "text": "\n".join(text)}]
 
 
 def t_whiteboard_edit(a):
@@ -331,7 +387,15 @@ def t_whiteboard_edit(a):
         raise ValueError(r["error"])
     touch(p, "whiteboard_edit")
     msg = f"applied {r.get('applied', 0)} of {len(ops)}, whiteboard version {r.get('version')}"
-    return msg + ("\nerrors:\n" + "\n".join(f"- {e}" for e in r["errors"]) if r.get("errors") else "")
+    if r.get("errors"):
+        msg += "\nerrors:\n" + "\n".join(f"- {e}" for e in r["errors"])
+    ids = set()
+    for o in ops:
+        m_ = re.match(r"^(?:[a-z]+ )?#([\w-]+)", str(o.get("line", ""))) if o.get("op") == "upsert" else None
+        if m_:
+            ids.add(m_.group(1))
+    probs = issue_lines(http("GET", f"/live/{p.name}/whiteboard"), ids)
+    return msg + ("\n" + "\n".join(probs) if probs else "\nlayout: no problems with these elements")
 
 
 def t_agent_note(a):
@@ -349,7 +413,7 @@ def t_agent_note(a):
 
 
 HANDLERS = {"live_status": t_live_status, "live_stream": t_live_stream, "live_screen": t_live_screen,
-            "whiteboard_read": t_whiteboard_read, "whiteboard_edit": t_whiteboard_edit, "agent_note": t_agent_note,
+            "whiteboard_read": t_whiteboard_read, "whiteboard_view": t_whiteboard_view, "whiteboard_edit": t_whiteboard_edit, "agent_note": t_agent_note,
             "live_sessions": t_live_status}  # old name
 
 
@@ -377,7 +441,8 @@ def handle(msg: dict) -> dict | None:
         if not fn:
             return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"unknown tool {params.get('name')}"}}
         try:
-            result = {"content": [{"type": "text", "text": fn(params.get("arguments") or {})}]}
+            out = fn(params.get("arguments") or {})
+            result = {"content": out if isinstance(out, list) else [{"type": "text", "text": out}]}
         except Exception as e:  # tool errors go back to the agent, not the protocol
             result = {"content": [{"type": "text", "text": f"error: {e}"}], "isError": True}
     else:

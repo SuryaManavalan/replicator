@@ -1,6 +1,6 @@
 // Parser for the v0 board syntax (see syntax/SPEC.md).
 
-export type ShapeKind = "rect" | "ellipse" | "diamond" | "image" | "icon" | "icons" | "group";
+export type ShapeKind = "rect" | "ellipse" | "diamond" | "note" | "frame" | "image" | "icon" | "icons" | "group";
 export type EdgeKind = "->" | "<-" | "<->" | "--";
 export type Style = Record<string, string | true>;
 export interface Geom { x: number; y: number; w?: number; h?: number }
@@ -70,7 +70,7 @@ export interface Board {
   errors: ParseError[];
 }
 
-const SHAPES = new Set(["rect", "ellipse", "diamond", "image", "icon", "icons", "group"]);
+const SHAPES = new Set(["rect", "ellipse", "diamond", "note", "frame", "image", "icon", "icons", "group"]);
 
 type Tok =
   | { t: "str"; v: string }

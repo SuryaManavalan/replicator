@@ -29,5 +29,14 @@ Goal: ${input:goal:What should we build? (leave empty to use the goal set for th
    (`agent_note` kind=summary), then tell the user here. If they start another call
    later, the same chat can just call `live_stream` again.
 
-Layout: a 1000x700 board, origin top-left. Boxes ~180x70, at least 40 px
-apart; flow left-to-right; notes below the box they belong to.
+Layout (the tool descriptions have the exact rules):
+- 1000 px wide, origin top-left; grow downward as needed.
+- One `frame` per topic or chapter, in a grid (e.g. two 480-wide columns). Leave
+  24 px above each frame for its title.
+- Inside a frame: a small diagram (short labels in rects; ellipses and diamonds
+  only with 1-2 short words) and `note`s for the explanations (a 440x80 note
+  holds about 3 lines of 45 characters).
+- Connected shapes close and in line, nothing in between; edge labels of 1-2
+  words.
+- After a batch of edits, `whiteboard_view` to look at it, and fix the layout
+  problems it lists until there are none.

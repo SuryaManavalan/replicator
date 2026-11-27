@@ -82,6 +82,21 @@ class Lifecycle(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "paused"):
             m.t_whiteboard_edit({"ops": [{"op": "delete", "id": "x"}]})
 
+    def test_whiteboard_view_returns_the_picture_and_says_when_it_is_stale(self):
+        d = self.session("a", time.time() - 60)
+        (d / "whiteboard.png").write_bytes(b"\x89PNG fake")
+        (d / "whiteboard.png.json").write_text(json.dumps({"version": 3}))
+        issues = [{"id": "n1", "problem": "squeezed", "message": "#n1: text is squeezed to 8px"}]
+        old = m.http
+        m.http = lambda method, path, body=None: {"version": 5, "items": [], "issues": issues}
+        try:
+            out = m.t_whiteboard_view({})
+        finally:
+            m.http = old
+        self.assertEqual(out[0]["type"], "image")
+        self.assertIn("version 3", out[1]["text"])
+        self.assertIn("squeezed", out[1]["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

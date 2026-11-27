@@ -17,7 +17,7 @@ export interface LogEntry { v: number; t: number; author: string; op: "upsert" |
 export interface Doc { version: number; w: number; h: number; items: Item[]; log: LogEntry[] }
 export type Op = { op: "upsert"; line: string } | { op: "delete"; id: string };
 
-const NODE_KINDS = new Set(["rect", "ellipse", "diamond", "icon", "image"]);
+const NODE_KINDS = new Set(["rect", "ellipse", "diamond", "note", "frame", "icon", "image"]);
 
 export function emptyDoc(): Doc {
   return { version: 0, w: 1000, h: 700, items: [], log: [] };

@@ -117,7 +117,7 @@ export function SessionView({ session, onDeleted }: { session: SessionInfo; onDe
                 <div className="pane">
                   <PaneHead title="Replica" hint="what replicator reads on screen" />
                   <div className="pane-body">
-                    {boardText ? <Replica text={boardText} sketchy={layout.sketchy} refit={refit} />
+                    {boardText ? <Replica key={session.name} text={boardText} sketchy={layout.sketchy} refit={refit} />
                       : <Empty text={session.status === "recording" ? "Waiting for the first screen…" : "No screen captured."} />}
                   </div>
                 </div>
@@ -125,7 +125,7 @@ export function SessionView({ session, onDeleted }: { session: SessionInfo; onDe
               {c === "whiteboard" && (
                 <div className="pane">
                   <PaneHead title="Whiteboard" hint="you + agent · drag, draw, type" />
-                  <div className="pane-body"><Whiteboard session={session.name} sketchy={layout.sketchy} /></div>
+                  <div className="pane-body"><Whiteboard key={session.name} session={session.name} sketchy={layout.sketchy} /></div>
                 </div>
               )}
             </div>
