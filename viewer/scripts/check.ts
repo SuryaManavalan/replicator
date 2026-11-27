@@ -1,9 +1,11 @@
 // Parse every sample .board and report errors. Usage: npm run check
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parse, type BoardNode } from "../src/board/parse";
 
-const dir = join(import.meta.dirname, "../../samples/synthetic");
+// not import.meta.dirname: that needs Node >= 20.11
+const dir = join(dirname(fileURLToPath(import.meta.url)), "../../samples/synthetic");
 let failed = false;
 for (const f of readdirSync(dir).filter((f) => f.endsWith(".board")).sort()) {
   const b = parse(readFileSync(join(dir, f), "utf8"));

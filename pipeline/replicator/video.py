@@ -217,6 +217,33 @@ def stamp(t: float) -> str:
     return f"@{int(t // 60):02d}:{t % 60:04.1f}" if t % 1 else f"@{int(t // 60):02d}:{int(t % 60):02d}"
 
 
+def confirm_change(now: list[str] | None, after: list[str] | None, settle: list[str] | None):
+    """Decide what to announce for a change seen at t (`now` = committed->first
+    frame) and checked again `confirm` s later (`after` = committed->second
+    frame, `settle` = first->second). Returns (action, lines, pick): lines to
+    announce (None = nothing; [] with action "KEY" = a full snapshot of the
+    second frame) and which board becomes the committed state ("first",
+    "second" or None to keep it).
+
+    Invariant: the committed board is always exactly what consumers were told,
+    so the next step's diff neither repeats nor misses anything."""
+    if now is None or after is None:  # big change
+        if after is None and settle is not None and len(settle) <= 2:
+            return "KEY", [], "second"
+        return "unsettled", None, None
+    held = [line for line in now if line in after]
+    if not held:
+        return "glitch", None, None  # didn't hold: cursor, animation
+    if set(after) == set(held):
+        return f"Δ {len(held)}", held, "second"
+    if set(now) == set(held):
+        return f"Δ {len(held)}", held, "first"  # the rest of `after` is checked next step
+    # Part of the first frame didn't hold AND the second frame shows something
+    # new: neither board equals "committed + held". Committing either one would
+    # swallow a change or keep a glitch, so look again next step.
+    return "unsettled", None, None
+
+
 def run(video: Path, interval: float, out: Path, gate: float, width: int, confirm: float = 0.5,
         verbose=True) -> dict:
     """Process the video every `interval` seconds. When a frame shows a change,
@@ -287,21 +314,13 @@ def run(video: Path, interval: float, out: Path, gate: float, width: int, confir
                     step["confirm"] = info2
                     after = diff(committed, board2)
                     settle = diff(board, board2)
-                    if now is None or after is None:  # big change
-                        if after is None and settle is not None and len(settle) <= 2:
-                            events.append(f"{stamp(t)} KEY\n{text2}")
-                            committed, step["action"] = board2, "KEY"
-                        else:
-                            step["action"] = "unsettled"
-                    else:
-                        held = [l for l in now if l in after]
-                        if held:
-                            events.append(f"{stamp(t)} Δ\n" + "\n".join(held) + "\n")
-                            step["action"] = f"Δ {len(held)}"
-                            committed = board2 if set(after) == set(held) else (
-                                board if set(now) == set(held) else board2)
-                        else:
-                            step["action"] = "glitch"  # didn't hold: cursor, animation
+                    action, lines, pick = confirm_change(now, after, settle)
+                    step["action"] = action
+                    if lines is not None:
+                        events.append(f"{stamp(t)} KEY\n{text2}" if action == "KEY"
+                                      else f"{stamp(t)} Δ\n" + "\n".join(lines) + "\n")
+                    if pick is not None:
+                        committed = board if pick == "first" else board2
                     # A screen that keeps changing (scrolling, a playing video) never
                     # holds still: after two unsettled steps, announce what's there now.
                     unsettled = unsettled + 1 if step["action"] in ("unsettled", "glitch") else 0

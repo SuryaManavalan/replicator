@@ -25,7 +25,7 @@ SHAPES = ("rect", "ellipse", "diamond")  # a hover can turn a pill "rect" into a
 
 @dataclass
 class Entry:
-    kind: str  # text | rect | ellipse | diamond | image | row
+    kind: str  # text | rect | ellipse | diamond | image | row | code
     text: str  # what identifies it to a reader
     x: float
     y: float
@@ -70,9 +70,10 @@ def entries(board: Board) -> list[Entry]:
             elif isinstance(n, Code):
                 pitch = n.h / max(len(n.lines), 1)
                 for i, ln in enumerate(n.lines):
-                    no = (n.start or 1) + i
+                    no = n.start + i if n.start is not None else None  # no gutter: no line numbers
                     out.append(Entry("code", ln, n.x, n.y + i * pitch, n.w, pitch,
-                                     f"line {no}: {quote(ln)}", lineno=no if n.start is not None else None))
+                                     f"line {no}: {quote(ln)}" if no is not None else f"code {quote(ln)}",
+                                     lineno=no))
             elif isinstance(n, Shape):
                 if n.kind not in SKIP and (n.label or n.kind not in SHAPES):
                     label = n.label or ""
@@ -130,17 +131,37 @@ def _centre_dist(a: Entry, b: Entry) -> float:
     return ((a.x + a.w / 2 - b.x - b.w / 2) ** 2 + (a.y + a.h / 2 - b.y - b.h / 2) ** 2) ** 0.5
 
 
-def _edge_keys(board: Board) -> dict[str, str]:
-    def ref(s):
-        return quote(s.label) if s.label else (f"#{s.id}" if s.id else "?")
+def _edge_changes(old: Board, new: Board, tol: float) -> tuple[list[str], list[str]]:
+    """Edges added / removed. An endpoint is the same shape if its label
+    matches, or (unlabelled) if it's the same kind of shape in about the same
+    place: ids are assigned per serialization, so they aren't stable."""
+    def centre(s):
+        return s.x + s.w / 2, s.y + s.h / 2
 
-    out = {}
-    for e in board.edges:
-        if not (e.src.label and e.dst.label):
-            continue
-        line = f"{ref(e.src)} {e.kind} {ref(e.dst)}" + (f" : {quote(e.label)}" if e.label else "")
-        out[line] = line + _style(e.style)
-    return out
+    def same_end(a: Shape, b: Shape) -> bool:
+        if a.label or b.label:
+            return bool(a.label and b.label and norm(a.label) == norm(b.label))
+        (ax, ay), (bx, by) = centre(a), centre(b)
+        return a.kind == b.kind and ((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5 <= tol
+
+    def same(e, f) -> bool:
+        if e.kind != f.kind or norm(e.label or "") != norm(f.label or ""):
+            return False
+        if same_end(e.src, f.src) and same_end(e.dst, f.dst):
+            return True
+        return e.kind in ("--", "<->") and same_end(e.src, f.dst) and same_end(e.dst, f.src)
+
+    def ref(s: Shape) -> str:
+        if s.label:
+            return quote(s.label)
+        return f"#{s.id}" if s.id else f"{s.kind} @{round(s.x)},{round(s.y)}"
+
+    def show(e) -> str:
+        return f"{ref(e.src)} {e.kind} {ref(e.dst)}" + (f" : {quote(e.label)}" if e.label else "")
+
+    added = [show(f) + _style(f.style) for f in new.edges if not any(same(e, f) for e in old.edges)]
+    removed = [show(e) for e in old.edges if not any(same(e, f) for f in new.edges)]
+    return added, removed
 
 
 def diff(old: Board, new: Board, key_ratio: float = 0.5) -> list[str] | None:
@@ -187,10 +208,13 @@ def diff(old: Board, new: Board, key_ratio: float = 0.5) -> list[str] | None:
             changed.append((cands[0], e))
 
     # 2b. same kind in the same place, different text: changed in place
+    #     (code without line numbers too: its line sits where the old one was)
     for e in list(right):
         if not e.text:
             continue  # unlabelled: handled in 2c
-        cands = [o for o in left if _same_kind(o, e) and e.kind not in ("row", "code") and o.text and _iou(o, e) > 0.5]
+        if e.kind == "row" or (e.kind == "code" and e.lineno is not None):
+            continue
+        cands = [o for o in left if _same_kind(o, e) and o.text and _iou(o, e) > 0.5]
         if not cands:
             continue
         o = max(cands, key=lambda o: _iou(o, e))
@@ -269,7 +293,7 @@ def diff(old: Board, new: Board, key_ratio: float = 0.5) -> list[str] | None:
         else:
             lines += [f"> {e.ref if e.text else e.kind} @{round(e.x)},{round(e.y)}" for _, e, _, _ in c]
 
-    ea, eb = _edge_keys(old), _edge_keys(new)
-    lines += [f"+ {eb[k]}" for k in eb if k not in ea]
-    lines += [f"- {k}" for k in ea if k not in eb]
+    added_e, removed_e = _edge_changes(old, new, move_tol)
+    lines += [f"+ {line}" for line in added_e]
+    lines += [f"- {line}" for line in removed_e]
     return lines
