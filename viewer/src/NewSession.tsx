@@ -6,6 +6,10 @@ import { useEffect, useMemo, useState } from "react";
 import { api, type SessionInfo, type Target, useStored } from "./api";
 
 const CALL_APPS = /teams|zoom|meet|webex|slack|facetime|discord|skype|chime|gotomeeting|whereby/i;
+// call-app chrome that isn't the call: sharing bars, the app's own home tabs
+const NOT_A_CALL = /sharing indicator|modulehost|^(calendar|chat|activity|teams|calls|files|home)$/i;
+const isCall = (t: Target) => t.kind === "window" && CALL_APPS.test(t.app) && !NOT_A_CALL.test(t.title) && !/modulehost/i.test(t.app);
+const hidden = (t: Target) => /sharing indicator/i.test(t.title) || /modulehost/i.test(t.app);
 
 interface Options { mic: boolean; systemAudio: boolean; transcribe: boolean; interval: number }
 
@@ -30,7 +34,7 @@ export function NewSession({ sessions, onClose, onStarted }: {
       if (!r.ok) throw Object.assign(new Error(d.error), { permission: d.permission });
       setTargets(d);
       // default: a call app if one is open, else nothing chosen yet
-      setPick((p) => p ?? (d as Target[]).find((t) => t.kind === "window" && CALL_APPS.test(t.app)));
+      setPick((p) => p ?? (d as Target[]).find(isCall));
     }).catch((e) => setError({ text: e.message, permission: e.permission }));
   };
   useEffect(load, []);
@@ -43,8 +47,8 @@ export function NewSession({ sessions, onClose, onStarted }: {
 
   const shown = useMemo(() => {
     const q = query.toLowerCase();
-    const list = (targets ?? []).filter((t) => !q || `${t.app} ${t.title}`.toLowerCase().includes(q));
-    const rank = (t: Target) => (t.kind === "display" ? 0 : CALL_APPS.test(t.app) ? 1 : 2);
+    const list = (targets ?? []).filter((t) => !hidden(t) && (!q || `${t.app} ${t.title}`.toLowerCase().includes(q)));
+    const rank = (t: Target) => (t.kind === "display" ? 0 : isCall(t) ? 1 : 2);
     return list.sort((a, b) => rank(a) - rank(b));
   }, [targets, query]);
 
@@ -99,7 +103,7 @@ export function NewSession({ sessions, onClose, onStarted }: {
                   <div className="thumb">{t.thumb ? <img src={t.thumb} alt="" /> : <span className="muted">no preview</span>}</div>
                   <div className="target-label">
                     <strong>{t.kind === "display" ? "Entire screen" : t.app}</strong>
-                    {CALL_APPS.test(t.app) && <span className="tag">call</span>}
+                    {isCall(t) && <span className="tag">call</span>}
                     <span className="muted ellipsis">{t.kind === "display" ? `${t.size[0]}×${t.size[1]}` : t.title || "untitled window"}</span>
                   </div>
                 </button>
