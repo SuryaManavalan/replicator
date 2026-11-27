@@ -147,6 +147,13 @@ def drop_echoes(utterances: list[dict], window: float = 2.0, similar: float = 0.
             sim = SequenceMatcher(None, a, norm(v["text"])).ratio()
             if (abs(u["t0"] - v["t0"]) <= window and sim >= similar) or (covered(u, v) >= overlap and sim >= loosely):
                 return True
+        # the call's audio often splits a sentence the mic hears as one: compare with
+        # everything said on the call around then, and check most of the mic line is in it
+        near = " ".join(v["text"] for v in them if v["t1"] >= u["t0"] - window and v["t0"] <= u["t1"] + window)
+        if near and len(a) >= 12:
+            m = SequenceMatcher(None, a, norm(near), autojunk=False)
+            if sum(b.size for b in m.get_matching_blocks()) >= 0.7 * len(a):
+                return True
         return False
     return [u for u in utterances if u["speaker"] != "me" or not echo(u)]
 

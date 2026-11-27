@@ -27,6 +27,13 @@ class Echoes(unittest.TestCase):
                  u("me", 11.0, 12.0, "Sure, I'll look.")]
         self.assertEqual(drop_echoes(lines), lines)
 
+    def test_echo_of_a_sentence_the_call_split_in_two_is_dropped(self):
+        # seen in a real capture: the call's audio split one narrated sentence, the mic heard it whole
+        a = u("them", 100.0, 103.0, "So our travel buddy server got a public IP address,")
+        b = u("them", 103.0, 107.5, "which means any device on the internet can reach our server.")
+        me = u("me", 100.4, 107.6, "So our travel body server got a public IP address, which means any device on the internet can reach our server.")
+        self.assertEqual(drop_echoes([a, b, me]), [a, b])
+
     def test_me_repeating_them_much_later_is_kept(self):
         lines = [u("them", 10.0, 12.0, "Ship it on Friday."), u("me", 30.0, 32.0, "Ship it on Friday.")]
         self.assertEqual(drop_echoes(lines), lines)
