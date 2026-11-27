@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>dev.replicator.capture</string>
+	<key>CFBundleName</key>
+	<string>replicator-capture</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>replicator records your microphone to transcribe what you say alongside the screen.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>replicator transcribes the call on-device.</string>
+</dict>
+</plist>

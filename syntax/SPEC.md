@@ -99,6 +99,8 @@ board 1000x625
 - Seconds where nothing changed produce nothing. Icons, icon runs and groups aren't announced.
 - A change is announced only if it still holds in a second frame shortly after (default 0.5 s): a cursor crossing a label or a card mid-drag is never announced.
 - Consumers can always read the current full state (`state.board`), so nobody has to replay deltas.
+- A live capture (`capture/`, macOS) adds what was said, in time order with the board events:
+  `@00:12 SAY them "Let's ship the release on Friday."` — `them` = the call's audio, `me` = the microphone.
 
 ## Open questions (to iterate on)
 

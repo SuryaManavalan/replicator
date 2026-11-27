@@ -7,6 +7,7 @@ Screenshot → whiteboard. Turns screen content into a text **board syntax** tha
 - `samples/synthetic/` — generated `NAME.png` + ground-truth `NAME.board` pairs (and `NAME.pred.board` converter output).
 - `viewer/` — React + Excalidraw: source image, live-editable syntax, rendered board, video playback.
 - `testdata/` — Playwright recorder for the web test set (see `testdata/README.md`).
+- `capture/` — macOS live capture: a window or the display, call audio + mic, on-device transcription (see `capture/README.md`).
 
 ## Run
 
@@ -24,6 +25,9 @@ uv run python -m replicator.video ../samples/video/dashboard-live.mp4 --interval
 # viewer
 cd ../viewer && npm install && npm run dev
 npm run check   # parse all samples
+
+# live: capture a call/window and follow it in the viewer (macOS 26)
+capture/live.sh
 ```
 
 Rendering synthetic scenes needs the DejaVu fonts (`apt install fonts-dejavu-core`,

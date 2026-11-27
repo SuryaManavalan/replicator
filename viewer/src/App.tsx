@@ -7,8 +7,8 @@ import { toSkeletons } from "./board/toExcalidraw";
 
 // Still samples: samples/**/NAME.png with optional NAME.board (ground truth)
 // and NAME.pred.board (converter output).
-const boards = import.meta.glob(["../../samples/**/*.board", "!../../samples/video/*/**"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
-const images = import.meta.glob(["../../samples/**/*.png", "!../../samples/video/*/**"], { query: "?url", import: "default", eager: true }) as Record<string, string>;
+const boards = import.meta.glob(["../../samples/**/*.board", "!../../samples/video/*/**", "!../../samples/live/**"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const images = import.meta.glob(["../../samples/**/*.png", "!../../samples/video/*/**", "!../../samples/live/**"], { query: "?url", import: "default", eager: true }) as Record<string, string>;
 
 // Video samples: samples/video/NAME/{frames/NNNN.png, boards/NNNN.board, steps.json, events.log}
 // written by `python -m replicator.video`.
@@ -27,12 +27,25 @@ interface Sample {
   image?: string;
   versions: Partial<Record<Version, string>>;
   video?: { frames: Frame[]; events: Event[] };
+  /** a live capture session (samples/live/NAME), polled while it records */
+  live?: string;
 }
 
 const parseTime = (stamp: string) => {
   const [m, s] = stamp.slice(1).split(":");
   return Number(m) * 60 + Number(s);
 };
+
+const pad = (n: number) => String(n).padStart(4, "0");
+
+const parseEvents = (log: string): Event[] =>
+  log
+    .split(/\n(?=@\d)/)
+    .filter((e) => e.trim())
+    .map((e) => {
+      const [first, ...rest] = e.split("\n");
+      return { t: parseTime(first.split(" ")[0]), head: first, body: rest.join("\n").trim() };
+    });
 
 const samples: Sample[] = (() => {
   const byName = new Map<string, Sample>();
@@ -52,7 +65,6 @@ const samples: Sample[] = (() => {
   const videos: Sample[] = Object.entries(vSteps).map(([p, steps]) => {
     const dir = p.replace(/steps\.json$/, "");
     const name = strip(dir).replace(/\/$/, "");
-    const pad = (n: number) => String(n).padStart(4, "0");
     const frames: Frame[] = [];
     let current: Frame | undefined;
     for (const st of steps) {
@@ -65,13 +77,7 @@ const samples: Sample[] = (() => {
         frames.push(current);
       }
     }
-    const events: Event[] = (vEvents[`${dir}events.log`] ?? "")
-      .split(/\n(?=@\d)/)
-      .filter((e) => e.trim())
-      .map((e) => {
-        const [first, ...rest] = e.split("\n");
-        return { t: parseTime(first.split(" ")[0]), head: first, body: rest.join("\n").trim() };
-      });
+    const events = parseEvents(vEvents[`${dir}events.log`] ?? "");
     return { name, versions: { converted: "" }, image: frames[0]?.image, video: { frames, events } };
   });
 
@@ -79,6 +85,71 @@ const samples: Sample[] = (() => {
 })();
 
 const firstVersion = (s?: Sample): Version => (s?.versions.converted !== undefined ? "converted" : "truth");
+
+const liveSample = (name: string): Sample => ({
+  name: `live/${name}`, live: name, versions: { converted: "" }, video: { frames: [], events: [] },
+});
+
+/** Live sessions in samples/live/, re-listed every few seconds. */
+function useLiveSessions(): string[] {
+  const [names, setNames] = useState<string[]>([]);
+  useEffect(() => {
+    let stop = false;
+    const tick = () => fetch("/live/sessions").then((r) => (r.ok ? r.json() : [])).catch(() => [])
+      .then((n: string[]) => { if (!stop) setNames((old) => (old.join() === n.join() ? old : n)); });
+    tick();
+    const id = setInterval(tick, 3000);
+    return () => { stop = true; clearInterval(id); };
+  }, []);
+  return names;
+}
+
+/** Poll one live session: processed frames (steps.json) and events. Frame
+ * objects are kept stable so a poll doesn't reload the board on screen. */
+interface LiveData { frames: Frame[]; events: Event[]; recording: boolean; log: string }
+
+function useLiveData(name: string | undefined): LiveData | undefined {
+  const [data, setData] = useState<LiveData>();
+  const cache = useRef(new Map<number, Frame>());
+  useEffect(() => {
+    if (!name) return;
+    cache.current = new Map();
+    setData(undefined);
+    let stop = false;
+    const base = `/live/${encodeURIComponent(name)}`;
+    const get = <T,>(file: string, as: (r: Response) => Promise<T>, empty: T) =>
+      fetch(`${base}/${file}`).then((r) => (r.ok ? as(r) : empty)).catch(() => empty);
+    const tick = async () => {
+      const [steps, log, session] = await Promise.all([
+        get<Step[]>("steps.json", (r) => r.json(), []),
+        get("events.log", (r) => r.text(), ""),
+        get<{ ended?: number | null }>("session.json", (r) => r.json(), {}),
+      ]);
+      if (stop) return;
+      const frames = steps.filter((s) => s.frame).map((s) => {
+        const n = s.frame!;
+        let f = cache.current.get(n);
+        if (!f) {
+          f = {
+            t: s.t, action: s.action, ms: s.ms_total, image: `${base}/frames/${pad(n)}.png`,
+            board: () => fetch(`${base}/boards/${pad(n)}.board`).then((r) => (r.ok ? r.text() : "")),
+          };
+          cache.current.set(n, f);
+        }
+        return f;
+      });
+      setData((old) => {
+        const recording = session.ended == null;
+        if (old && old.frames.length === frames.length && old.recording === recording && old.log === log) return old;
+        return { frames, events: parseEvents(log), recording, log };
+      });
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => { stop = true; clearInterval(id); };
+  }, [name]);
+  return data;
+}
 
 export default function App() {
   const [index, setIndex] = useState(0);
@@ -106,8 +177,18 @@ export default function App() {
     document.fonts.addEventListener("loadingdone", bump);
     return () => document.fonts.removeEventListener("loadingdone", bump);
   }, []);
-  const sample = samples[index];
-  const video = sample?.video;
+  // live: stay on the newest frame unless the slider was moved back
+  const [follow, setFollow] = useState(true);
+  const liveNames = useLiveSessions();
+  const all = useMemo(() => [...samples, ...liveNames.map(liveSample)], [liveNames]);
+  const sample = all[index];
+  const liveData = useLiveData(sample?.live);
+  const video = useMemo(() => (sample?.live
+    ? { frames: liveData?.frames ?? [], events: liveData?.events ?? [] } : sample?.video), [sample, liveData]);
+  const following = !!sample?.live && follow;
+  useEffect(() => {
+    if (sample?.live && follow && video?.frames.length) setFrameIdx(video.frames.length - 1);
+  }, [sample?.live, follow, video?.frames.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const frame = video?.frames[frameIdx];
 
   const { board, skeletons, problems } = useMemo(() => {
@@ -153,24 +234,27 @@ export default function App() {
     frame.board().then((b) => {
       if (!live) return;
       // refit the camera when the scene is replaced, or when scrubbing by hand
-      if (frame.action.includes("KEY") || !playing) fitNext.current = true;
+      if (frame.action.includes("KEY") || (!playing && !following)) fitNext.current = true;
       setText(b);
     });
     return () => { live = false; };
   }, [frame]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pick = (i: number, v?: Version) => {
-    const s = samples[i];
+    const s = all[i];
     const ver = v && s.versions[v] !== undefined ? v : firstVersion(s);
     fitNext.current = true;
     setIndex(i);
     setVersion(ver);
     setFrameIdx(0);
     setPlaying(false);
-    setText(s.video ? "" : s.versions[ver] ?? "");
+    setFollow(true);
+    setText(s.video || s.live ? "" : s.versions[ver] ?? "");
   };
 
-  const shownEvents = video ? video.events.filter((e) => frame && e.t <= frame.t + 1e-6) : [];
+  // following a live session: everything so far (speech can be ahead of the last processed frame)
+  const atLive = following && video !== undefined && frameIdx >= video.frames.length - 1;
+  const shownEvents = video ? video.events.filter((e) => atLive || (frame && e.t <= frame.t + 1e-6)) : [];
   const logRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
@@ -181,8 +265,8 @@ export default function App() {
       <header>
         <strong>replicator</strong>
         <select value={index} onChange={(e) => pick(Number(e.target.value))}>
-          {samples.map((s, i) => (
-            <option key={s.name} value={i}>{s.video ? `▶ ${s.name}` : s.name}</option>
+          {all.map((s, i) => (
+            <option key={s.name} value={i}>{s.live ? `● ${s.name}` : s.video ? `▶ ${s.name}` : s.name}</option>
           ))}
         </select>
         {video ? (
@@ -191,8 +275,14 @@ export default function App() {
               {playing ? "❚❚" : "▶"}
             </button>
             <input type="range" min={0} max={Math.max(video.frames.length - 1, 0)} value={frameIdx}
-              onChange={(e) => { setPlaying(false); setFrameIdx(Number(e.target.value)); }} />
-            <span className="time">{frame ? `${frame.t.toFixed(0)}s · ${frame.action}` : ""}</span>
+              onChange={(e) => {
+                const i = Number(e.target.value);
+                setPlaying(false);
+                setFollow(i >= video.frames.length - 1);
+                setFrameIdx(i);
+              }} />
+            <span className="time">{frame ? `${frame.t.toFixed(0)}s · ${frame.action}` : sample?.live ? "waiting for frames…" : ""}</span>
+            {sample?.live && liveData?.recording && <span className="live-badge">● REC</span>}
           </div>
         ) : (
           <div className="seg">
@@ -229,9 +319,10 @@ export default function App() {
             <div className="events" ref={logRef}>
               {shownEvents.length === 0 && <p className="empty">no events yet</p>}
               {shownEvents.map((e, i) => (
-                <div key={i} className={"event" + (i === shownEvents.length - 1 ? " latest" : "")}>
+                <div key={i} className={"event" + (i === shownEvents.length - 1 ? " latest" : "") +
+                  (/^@\S+ SAY /.test(e.head) ? " say" + (/ SAY me /.test(e.head) ? " me" : "") : "")}>
                   <div className="head">{e.head}</div>
-                  <pre>{e.head.includes("KEY") ? `(full snapshot, ${e.body.split("\n").length} lines)` : e.body}</pre>
+                  {e.body && <pre>{e.head.includes("KEY") ? `(full snapshot, ${e.body.split("\n").length} lines)` : e.body}</pre>}
                 </div>
               ))}
             </div>

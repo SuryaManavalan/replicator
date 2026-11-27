@@ -246,22 +246,34 @@ def confirm_change(now: list[str] | None, after: list[str] | None, settle: list[
 
 def run(video: Path, interval: float, out: Path, gate: float, width: int, confirm: float = 0.5,
         verbose=True) -> dict:
-    """Process the video every `interval` seconds. When a frame shows a change,
-    a second frame `confirm` seconds later must agree before it's announced:
-    a cursor crossing a label glitches one frame, and mid-drag positions
-    don't hold, so neither gets announced."""
+    """Process a video file every `interval` seconds (see run_frames)."""
     cap = cv2.VideoCapture(str(video))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
     duration = cap.get(cv2.CAP_PROP_FRAME_COUNT) / fps
-    for sub in ("frames", "boards"):
-        (out / sub).mkdir(parents=True, exist_ok=True)
-        for f in (out / sub).glob("*"):
-            f.unlink()
 
     def grab(t):
         cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
         ok, frame = cap.read()
         return frame if ok else None
+
+    return run_frames(grab, lambda: duration, out, interval, gate, width, confirm, verbose)
+
+
+def run_frames(grab, duration, out: Path, interval: float, gate: float, width: int, confirm: float = 0.5,
+               verbose=True, on_step=None, advance=None) -> dict:
+    """The live board loop over any frame source: `grab(t)` returns the frame
+    shown at t seconds (None = no more), `duration()` how long the source is
+    (it may grow, for a live capture). `on_step(events, steps)` is called after
+    every step (a live consumer rewrites its outputs there); `advance(t)` picks
+    the next step's time (default t + interval; live skips ahead if it lags).
+
+    When a frame shows a change, a second frame `confirm` seconds later must
+    agree before it's announced: a cursor crossing a label glitches one frame,
+    and mid-drag positions don't hold, so neither gets announced."""
+    for sub in ("frames", "boards"):
+        (out / sub).mkdir(parents=True, exist_ok=True)
+        for f in (out / sub).glob("*"):
+            f.unlink()
 
     inc = IncrementalOCR()
     idx = 0
@@ -285,7 +297,7 @@ def run(video: Path, interval: float, out: Path, gate: float, width: int, confir
     events: list[str] = []
     steps = []
     t = 0.0
-    while t < duration:
+    while t < duration():
         frame = grab(t)
         if frame is None:
             break
@@ -306,7 +318,7 @@ def run(video: Path, interval: float, out: Path, gate: float, width: int, confir
                 if now == []:
                     step["action"] = "no-op"
                 else:
-                    later = grab(min(t + confirm, duration - 1e-3))
+                    later = grab(min(t + confirm, duration() - 1e-3))
                     if later is None:
                         later = frame
                     board2, text2, info2 = process(later)
@@ -337,7 +349,9 @@ def run(video: Path, interval: float, out: Path, gate: float, width: int, confir
         steps.append(step)
         if verbose:
             print(json.dumps(step))
-        t += interval
+        if on_step:
+            on_step(events, steps)
+        t = advance(t) if advance else t + interval
     (out / "events.log").write_text("\n".join(events))
     (out / "steps.json").write_text(json.dumps(steps, indent=1))
     return {"steps": steps, "events": len(events)}
