@@ -46,3 +46,22 @@ main { flex: 1; display: grid; grid-template-columns: minmax(360px, 2fr) 3fr; mi
 header .live-badge { color: #e03131; font-weight: 600; }
 
 header .stale { border:1px solid #f59f00; background:#fff9db; color:#8a5a00; border-radius:6px; padding:3px 10px; cursor:pointer; font:inherit; }
+
+/* live call: source + events | replica | shared whiteboard */
+main.call { grid-template-columns: minmax(260px, 1.2fr) minmax(0, 2fr) minmax(0, 2.4fr); }
+main.call > section { min-width: 0; overflow: hidden; }
+main.call .canvas + .canvas { border-left: 1px solid #dee2e6; }
+.pane-title {
+  position: absolute; z-index: 5; left: 10px; bottom: 10px; pointer-events: none;
+  font: 600 11px system-ui, sans-serif; color: #868e96; text-transform: uppercase; letter-spacing: .04em;
+}
+.whiteboard { position: absolute; inset: 0; }
+.wb-log {
+  position: absolute; z-index: 5; right: 10px; bottom: 56px; min-width: 150px; max-width: 45%;
+  padding: 6px 10px; background: rgba(255,255,255,.92); border: 1px solid #dee2e6; border-radius: 6px;
+  font: 12px ui-monospace, Menlo, monospace; color: #495057; pointer-events: none;
+}
+.wb-log .wb-entry { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wb-log .wb-entry.agent { color: #6741d9; }
+.wb-log .wb-entry.human { color: #1971c2; }
+.wb-log .wb-error { color: #c92a2a; }

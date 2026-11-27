@@ -68,3 +68,26 @@ All times are seconds since the session started, one clock for screen and both a
   tell the other participants.
 - **Other engines**: WhisperKit would be another `TranscriptionEngine`
   (Engines.swift). Its models come from Hugging Face, as do whisper.cpp's.
+
+## Agent on the call (MCP)
+
+`pipeline/replicator/mcp_server.py` is a dependency-free MCP server (stdio) that
+lets any agent follow a session and work on its shared whiteboard. VS Code
+picks it up from `.vscode/mcp.json`. In Copilot Chat (agent mode), run the
+`/live-whiteboard` prompt (`.github/prompts/`), or just ask "connect to the
+live stream of the screen capture". Claude Code: `claude mcp add replicator --
+python3 pipeline/replicator/mcp_server.py`.
+
+| tool | |
+|---|---|
+| `live_sessions` | sessions, recording or ended |
+| `live_stream` | events after `since` (board Δ + `SAY`), long-polls up to `wait` s |
+| `live_screen` | what's on screen now (`state.board`) |
+| `whiteboard_read` | the shared whiteboard, each element tagged `# by human/agent` |
+| `whiteboard_edit` | upsert / delete elements (board syntax, every element has an `#id`) |
+
+The whiteboard is the right-hand pane of a `● live/…` session in the viewer
+(the viewer's dev server holds it, so it must be running; saved to
+`samples/live/NAME/whiteboard.json`). You and the agent edit it at the same
+time; elements merge one by one, last edit wins. Your shapes, text and arrows
+attached at both ends are shared; freehand strokes and loose arrows stay local.

@@ -4,6 +4,7 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import "@excalidraw/excalidraw/index.css";
 import { parse } from "./board/parse";
 import { toSkeletons } from "./board/toExcalidraw";
+import { Whiteboard } from "./Whiteboard";
 
 // Still samples: samples/**/NAME.png with optional NAME.board (ground truth)
 // and NAME.pred.board (converter output).
@@ -160,6 +161,15 @@ export default function App() {
   const [frameIdx, setFrameIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
   const fitNext = useRef(true);
+  // the replica pane changes size when the live layout (3 panes) comes and goes: refit it then
+  const canvasRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el || !api) return;
+    const ro = new ResizeObserver(() => api.scrollToContent(undefined, { fitToContent: true }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [api]);
   // the dev server says when new outputs land in samples/ (never auto-reloads)
   const [stale, setStale] = useState(false);
   useEffect(() => {
@@ -306,7 +316,7 @@ export default function App() {
           {frame?.ms ? ` · ${frame.ms} ms` : ""}
         </span>
       </header>
-      <main>
+      <main className={sample?.live ? "call" : ""}>
         <section className="left">
           <div className="source">
             {(frame?.image ?? sample?.image) ? (
@@ -339,9 +349,16 @@ export default function App() {
             </div>
           )}
         </section>
-        <section className="canvas">
+        <section className="canvas" ref={canvasRef}>
+          {sample?.live && <span className="pane-title">replica · what's on screen</span>}
           <Excalidraw excalidrawAPI={setApi} viewModeEnabled />
         </section>
+        {sample?.live && (
+          <section className="canvas wb">
+            <span className="pane-title">whiteboard · you + agent</span>
+            <Whiteboard session={sample.live} sketchy={sketchy} />
+          </section>
+        )}
       </main>
     </div>
   );

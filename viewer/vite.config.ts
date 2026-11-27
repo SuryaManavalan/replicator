@@ -2,6 +2,7 @@ import { defineConfig, type ViteDevServer } from "vite";
 import react from "@vitejs/plugin-react";
 import { createReadStream, existsSync, readdirSync, statSync, watch } from "node:fs";
 import { extname, resolve, sep } from "node:path";
+import { render, Whiteboards } from "./server/whiteboard";
 
 const samples = resolve(__dirname, "../samples");
 const live = resolve(samples, "live");
@@ -17,9 +18,39 @@ function liveSessions() {
   return {
     name: "live-sessions",
     configureServer(server: ViteDevServer) {
+      const boards = new Whiteboards(live);
       server.middlewares.use("/live", (req, res) => {
         const path = decodeURIComponent((req.url ?? "/").split("?")[0]);
         res.setHeader("Cache-Control", "no-store");
+        const wb = path.match(/^\/([\w.-]+)\/whiteboard$/);
+        if (wb) {
+          const send = (code: number, body: unknown) => {
+            res.statusCode = code;
+            res.setHeader("Content-Type", "application/json");
+            res.end(JSON.stringify(body));
+          };
+          if (req.method === "GET") {
+            const doc = boards.get(wb[1]);
+            send(200, { version: doc.version, text: render(doc), items: doc.items, log: doc.log.slice(-200) });
+            return;
+          }
+          if (req.method === "POST") {
+            let body = "";
+            req.on("data", (c) => (body += c));
+            req.on("end", () => {
+              try {
+                const { author, ops } = JSON.parse(body);
+                if (typeof author !== "string" || !Array.isArray(ops)) throw new Error("expected {author, ops: [...]}");
+                send(200, boards.edit(wb[1], author.slice(0, 40), ops));
+              } catch (e) {
+                send(400, { error: String(e instanceof Error ? e.message : e) });
+              }
+            });
+            return;
+          }
+          send(405, { error: "GET or POST" });
+          return;
+        }
         if (path === "/sessions") {
           const names = existsSync(live)
             ? readdirSync(live).filter((n) => existsSync(resolve(live, n, "session.json"))).sort()

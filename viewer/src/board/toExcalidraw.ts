@@ -203,7 +203,7 @@ export function toSkeletons(board: Board, opts: RenderOptions): ConvertResult {
         });
       }
       skeletons.push({
-        type: "text", x: b.x, y: b.y, text: n.text, fontSize, fontFamily,
+        type: "text", ...(n.id ? { id: n.id } : {}), x: b.x, y: b.y, text: n.text, fontSize, fontFamily,
         // [?]: OCR wasn't sure — draw it greyed out
         strokeColor: n.style["?"] ? "#adb5bd" : color(STROKE, n.style.color) ?? "#1e1e1e",
       });
@@ -297,6 +297,7 @@ export function toSkeletons(board: Board, opts: RenderOptions): ConvertResult {
     return all?.[0];
   };
 
+  const usedEdgeIds = new Set<string>();
   for (const e of board.edges) {
     const a = resolve(e, e.src);
     const z = resolve(e, e.dst);
@@ -307,7 +308,13 @@ export function toSkeletons(board: Board, opts: RenderOptions): ConvertResult {
     if (!dx && !dy) continue;
     const [px, py] = borderPoint(a.kind, ba, dx, dy);
     const [qx, qy] = borderPoint(z.kind, bz, -dx, -dy);
+    const [ia, iz] = [elemId.get(a)!, elemId.get(z)!];
+    // stable, and the same id the shared whiteboard stores the edge under
+    let edgeId = e.kind === "->" ? `${ia}->${iz}` : e.kind === "<-" ? `${iz}->${ia}` : [ia, iz].sort().join(e.kind);
+    for (let k = 2; usedEdgeIds.has(edgeId); k++) edgeId = edgeId.replace(/~\d+$/, "") + `~${k}`;
+    usedEdgeIds.add(edgeId);
     skeletons.push({
+      id: edgeId,
       type: "arrow", x: px, y: py,
       points: [[0, 0], [qx - px, qy - py]],
       width: Math.abs(qx - px), height: Math.abs(qy - py),
