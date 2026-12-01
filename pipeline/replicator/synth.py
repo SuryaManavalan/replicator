@@ -10,6 +10,7 @@ Usage:  uv run python -m replicator.synth [outdir]
 from __future__ import annotations
 
 import math
+import os
 import re
 import sys
 from pathlib import Path
@@ -20,9 +21,25 @@ import numpy as np
 
 from .board import Board, Code, Edge, Shape, Table, Text, scale_board, serialize
 
-FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-FONT_MONO = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+def _find_font(name: str) -> str:
+    """DejaVu fonts (the samples were rendered with them). Looked up in
+    $REPLICATOR_FONT_DIR, the usual Linux/macOS font dirs, then matplotlib's
+    bundled copy. Resolved lazily so importing this module never fails."""
+    dirs = [os.environ.get("REPLICATOR_FONT_DIR", ""), "/usr/share/fonts/truetype/dejavu",
+            "/usr/share/fonts/TTF", "/opt/homebrew/share/fonts", str(Path.home() / "Library/Fonts"), "/Library/Fonts"]
+    try:
+        import matplotlib
+        dirs.append(str(Path(matplotlib.__file__).parent / "mpl-data/fonts/ttf"))
+    except ImportError:
+        pass
+    for d in dirs:
+        if d and (Path(d) / name).exists():
+            return str(Path(d) / name)
+    raise FileNotFoundError(f"{name} not found: install the DejaVu fonts (e.g. `brew install --cask font-dejavu`, "
+                            f"`apt install fonts-dejavu-core`) or set REPLICATOR_FONT_DIR")
+
+
+FONT = FONT_BOLD = FONT_MONO = None  # set to a path to override the lookup
 
 LINE_HEIGHT = 1.25
 LABEL_SIZE = 20
@@ -40,7 +57,9 @@ _fonts: dict = {}
 def font(size: float, bold=False, scale=1, mono=False):
     key = (round(size * scale), bold, mono)
     if key not in _fonts:
-        _fonts[key] = ImageFont.truetype(FONT_MONO if mono else FONT_BOLD if bold else FONT, key[0])
+        path = (FONT_MONO or _find_font("DejaVuSansMono.ttf")) if mono else \
+            (FONT_BOLD or _find_font("DejaVuSans-Bold.ttf")) if bold else (FONT or _find_font("DejaVuSans.ttf"))
+        _fonts[key] = ImageFont.truetype(path, key[0])
     return _fonts[key]
 
 

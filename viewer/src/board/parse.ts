@@ -1,6 +1,6 @@
 // Parser for the v0 board syntax (see syntax/SPEC.md).
 
-export type ShapeKind = "rect" | "ellipse" | "diamond" | "image" | "icon" | "icons" | "group";
+export type ShapeKind = "rect" | "ellipse" | "diamond" | "note" | "frame" | "image" | "icon" | "icons" | "group";
 export type EdgeKind = "->" | "<-" | "<->" | "--";
 export type Style = Record<string, string | true>;
 export interface Geom { x: number; y: number; w?: number; h?: number }
@@ -20,6 +20,8 @@ export interface ShapeNode {
 
 export interface TextNode {
   type: "text";
+  /** optional, for addressing it (e.g. edits on a shared whiteboard): `#note1 "text"` */
+  id?: string;
   text: string;
   geom?: Geom;
   style: Style;
@@ -68,7 +70,7 @@ export interface Board {
   errors: ParseError[];
 }
 
-const SHAPES = new Set(["rect", "ellipse", "diamond", "image", "icon", "icons", "group"]);
+const SHAPES = new Set(["rect", "ellipse", "diamond", "note", "frame", "image", "icon", "icons", "group"]);
 
 type Tok =
   | { t: "str"; v: string }
@@ -92,7 +94,7 @@ const TOKEN = new RegExp(
     String.raw`\[[^\]]*\]`, // [style]
     String.raw`<->|->|<-|--`, // arrows
     String.raw`:`,
-    String.raw`#[A-Za-z_][\w-]*`, // #id
+    String.raw`#[\w-]+`, // #id (any word characters: "# " starts a comment)
     String.raw`[A-Za-z_][\w-]*`, // word
     String.raw`#.*$`, // comment ("# ..." or a bare "#")
     String.raw`\S+`, // anything else -> error
@@ -118,7 +120,7 @@ function tokenize(src: string): Tok[] | string {
   const toks: Tok[] = [];
   for (const m of src.matchAll(TOKEN)) {
     const s = m[0];
-    if (/^#[A-Za-z_]/.test(s)) { toks.push({ t: "id", v: s.slice(1) }); continue; }
+    if (/^#[\w-]/.test(s)) { toks.push({ t: "id", v: s.slice(1) }); continue; }
     if (s.startsWith("#")) break;
     if (s.startsWith('"')) toks.push({ t: "str", v: unquote(s) });
     else if (s.startsWith("@")) {
@@ -264,10 +266,11 @@ export function parse(src: string): Board {
       const { geom, style, rest } = tail(toks, i);
       if (rest.length) err("unexpected tokens after shape");
       node = { type: "shape", kind: first.v as ShapeKind, id, label, geom, style, children: [], count, line };
-    } else if (first.t === "str") {
-      const { geom, style, rest } = tail(toks, 1);
+    } else if (first.t === "str" || (first.t === "id" && toks[1]?.t === "str")) {
+      const at = first.t === "id" ? 1 : 0;
+      const { geom, style, rest } = tail(toks, at + 1);
       if (rest.length) err("unexpected tokens after text");
-      node = { type: "text", text: first.v, geom, style, line };
+      node = { type: "text", id: first.t === "id" ? first.v : undefined, text: (toks[at] as { v: string }).v, geom, style, line };
     } else {
       return err(`unknown statement "${body.split(/\s/)[0]}"`);
     }

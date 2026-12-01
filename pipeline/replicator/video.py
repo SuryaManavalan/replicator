@@ -217,24 +217,63 @@ def stamp(t: float) -> str:
     return f"@{int(t // 60):02d}:{t % 60:04.1f}" if t % 1 else f"@{int(t // 60):02d}:{int(t % 60):02d}"
 
 
+def confirm_change(now: list[str] | None, after: list[str] | None, settle: list[str] | None):
+    """Decide what to announce for a change seen at t (`now` = committed->first
+    frame) and checked again `confirm` s later (`after` = committed->second
+    frame, `settle` = first->second). Returns (action, lines, pick): lines to
+    announce (None = nothing; [] with action "KEY" = a full snapshot of the
+    second frame) and which board becomes the committed state ("first",
+    "second" or None to keep it).
+
+    Invariant: the committed board is always exactly what consumers were told,
+    so the next step's diff neither repeats nor misses anything."""
+    if now is None or after is None:  # big change
+        if after is None and settle is not None and len(settle) <= 2:
+            return "KEY", [], "second"
+        return "unsettled", None, None
+    held = [line for line in now if line in after]
+    if not held:
+        return "glitch", None, None  # didn't hold: cursor, animation
+    if set(after) == set(held):
+        return f"Δ {len(held)}", held, "second"
+    if set(now) == set(held):
+        return f"Δ {len(held)}", held, "first"  # the rest of `after` is checked next step
+    # Part of the first frame didn't hold AND the second frame shows something
+    # new: neither board equals "committed + held". Committing either one would
+    # swallow a change or keep a glitch, so look again next step.
+    return "unsettled", None, None
+
+
 def run(video: Path, interval: float, out: Path, gate: float, width: int, confirm: float = 0.5,
         verbose=True) -> dict:
-    """Process the video every `interval` seconds. When a frame shows a change,
-    a second frame `confirm` seconds later must agree before it's announced:
-    a cursor crossing a label glitches one frame, and mid-drag positions
-    don't hold, so neither gets announced."""
+    """Process a video file every `interval` seconds (see run_frames)."""
     cap = cv2.VideoCapture(str(video))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
     duration = cap.get(cv2.CAP_PROP_FRAME_COUNT) / fps
-    for sub in ("frames", "boards"):
-        (out / sub).mkdir(parents=True, exist_ok=True)
-        for f in (out / sub).glob("*"):
-            f.unlink()
 
     def grab(t):
         cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
         ok, frame = cap.read()
         return frame if ok else None
+
+    return run_frames(grab, lambda: duration, out, interval, gate, width, confirm, verbose)
+
+
+def run_frames(grab, duration, out: Path, interval: float, gate: float, width: int, confirm: float = 0.5,
+               verbose=True, on_step=None, advance=None) -> dict:
+    """The live board loop over any frame source: `grab(t)` returns the frame
+    shown at t seconds (None = no more), `duration()` how long the source is
+    (it may grow, for a live capture). `on_step(events, steps)` is called after
+    every step (a live consumer rewrites its outputs there); `advance(t)` picks
+    the next step's time (default t + interval; live skips ahead if it lags).
+
+    When a frame shows a change, a second frame `confirm` seconds later must
+    agree before it's announced: a cursor crossing a label glitches one frame,
+    and mid-drag positions don't hold, so neither gets announced."""
+    for sub in ("frames", "boards"):
+        (out / sub).mkdir(parents=True, exist_ok=True)
+        for f in (out / sub).glob("*"):
+            f.unlink()
 
     inc = IncrementalOCR()
     idx = 0
@@ -258,7 +297,7 @@ def run(video: Path, interval: float, out: Path, gate: float, width: int, confir
     events: list[str] = []
     steps = []
     t = 0.0
-    while t < duration:
+    while t < duration():
         frame = grab(t)
         if frame is None:
             break
@@ -279,7 +318,7 @@ def run(video: Path, interval: float, out: Path, gate: float, width: int, confir
                 if now == []:
                     step["action"] = "no-op"
                 else:
-                    later = grab(min(t + confirm, duration - 1e-3))
+                    later = grab(min(t + confirm, duration() - 1e-3))
                     if later is None:
                         later = frame
                     board2, text2, info2 = process(later)
@@ -287,21 +326,13 @@ def run(video: Path, interval: float, out: Path, gate: float, width: int, confir
                     step["confirm"] = info2
                     after = diff(committed, board2)
                     settle = diff(board, board2)
-                    if now is None or after is None:  # big change
-                        if after is None and settle is not None and len(settle) <= 2:
-                            events.append(f"{stamp(t)} KEY\n{text2}")
-                            committed, step["action"] = board2, "KEY"
-                        else:
-                            step["action"] = "unsettled"
-                    else:
-                        held = [l for l in now if l in after]
-                        if held:
-                            events.append(f"{stamp(t)} Δ\n" + "\n".join(held) + "\n")
-                            step["action"] = f"Δ {len(held)}"
-                            committed = board2 if set(after) == set(held) else (
-                                board if set(now) == set(held) else board2)
-                        else:
-                            step["action"] = "glitch"  # didn't hold: cursor, animation
+                    action, lines, pick = confirm_change(now, after, settle)
+                    step["action"] = action
+                    if lines is not None:
+                        events.append(f"{stamp(t)} KEY\n{text2}" if action == "KEY"
+                                      else f"{stamp(t)} Δ\n" + "\n".join(lines) + "\n")
+                    if pick is not None:
+                        committed = board if pick == "first" else board2
                     # A screen that keeps changing (scrolling, a playing video) never
                     # holds still: after two unsettled steps, announce what's there now.
                     unsettled = unsettled + 1 if step["action"] in ("unsettled", "glitch") else 0
@@ -318,7 +349,9 @@ def run(video: Path, interval: float, out: Path, gate: float, width: int, confir
         steps.append(step)
         if verbose:
             print(json.dumps(step))
-        t += interval
+        if on_step:
+            on_step(events, steps)
+        t = advance(t) if advance else t + interval
     (out / "events.log").write_text("\n".join(events))
     (out / "steps.json").write_text(json.dumps(steps, indent=1))
     return {"steps": steps, "events": len(events)}

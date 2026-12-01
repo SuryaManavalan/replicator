@@ -1,7 +1,8 @@
 import { defineConfig, type ViteDevServer } from "vite";
 import react from "@vitejs/plugin-react";
 import { watch } from "node:fs";
-import { resolve } from "node:path";
+import { resolve, sep } from "node:path";
+import { liveApi } from "./server/api";
 
 const samples = resolve(__dirname, "../samples");
 
@@ -16,7 +17,7 @@ function watchSamples() {
     configureServer(server: ViteDevServer) {
       let timer: NodeJS.Timeout | undefined;
       watch(samples, { recursive: true }, (_event, file) => {
-        if (!file) return;
+        if (!file || file.startsWith("live" + sep)) return; // live sessions are polled, not reloaded
         // Vite caches every imported file as a module; samples/ is outside its
         // own watcher, so drop the stale copy of anything that changed.
         for (const mod of server.moduleGraph.getModulesByFile(resolve(samples, file)) ?? []) {
@@ -38,7 +39,7 @@ function watchSamples() {
 }
 
 export default defineConfig({
-  plugins: [react(), watchSamples()], // marks the sample list stale; the page picks it up on reload
+  plugins: [react(), watchSamples(), liveApi()], // marks the sample list stale; the page picks it up on reload
   define: { "process.env.IS_PREACT": JSON.stringify("false") },
   server: {
     fs: { allow: [".."] }, // samples/ lives outside viewer/

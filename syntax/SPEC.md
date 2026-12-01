@@ -39,7 +39,7 @@ ellipse "Postgres" @960,300 200x110 [fill=green]
 | Statement | Form | Notes |
 |---|---|---|
 | Header | `board WxH` | Board size. Optional, first line. |
-| Shape | `rect\|ellipse\|diamond [id] ["label"] [@X,Y WxH] [style]` | The label is the shape's own text. If the shape has children, the label is its title (drawn top-left); otherwise it's centered. |
+| Shape | `rect\|ellipse\|diamond\|note\|frame [id] ["label"] [@X,Y WxH] [style]` | The label is the shape's own text. If the shape has children, the label is its title (drawn top-left); otherwise it's centered. |
 | Image | `image [@X,Y WxH]` | A photo/illustration. Can contain text drawn over it (indented children). |
 | Group | `group [@X,Y WxH]` + indented children | An invisible layout column (e.g. left nav / feed / sidebar). Only structure: nothing is drawn. |
 | Icon run | `icons N [@X,Y WxH]` | A row of N icons (toolbars, action bars). |
@@ -53,6 +53,39 @@ ellipse "Postgres" @960,300 200x110 [fill=green]
 **Style** is an optional bracket list: `[fill=blue stroke=red dashed]`.
 Text flags: `[?]` (OCR wasn't confident: treat the quoted text as approximate), `[badge=N]` (a small count next to it, e.g. unread notifications), `[bold]` (heavier strokes than the screen's normal text, often meaning selected/active or a heading) and `[icon]` (an icon sits just left of the text, as in nav menus).
 Colors are names — `black gray red pink violet blue cyan teal green yellow orange` — or hex `#rrggbb`.
+
+## Whiteboard kinds and the layout contract
+
+Two shapes exist mainly for whiteboards that people and agents write:
+
+| Statement | Form | Notes |
+|---|---|---|
+| Note | `note #id "text" @X,Y WxH [fill=…]` | A sticky note: text top-left, wrapped. For definitions and explanations. Yellow unless `fill=`. |
+| Frame | `frame #id "Title" @X,Y WxH` | A titled section. Its title is drawn in the 24 px strip just above its top edge; it holds whatever lies inside it (moving it moves them). |
+
+Text can carry an id (`#note1 "text" @…`), and `[size=N]` fixes a font size.
+
+**The layout contract**: how a board renders, so whoever writes it knows what
+will be seen (`viewer/src/board/layout.ts` implements it; the renderer and the
+layout check both use it):
+
+- **Nothing renders outside its box.** Text is wrapped to its box's width and
+  shrunk until it fits (labels from 20 px, notes from 16 px, free text from its
+  height, edge labels 14 px; `[size=N]` fixes it). A box that is too small
+  gives tiny text, never a bigger box.
+- **Room for a label**: rect and note = the box minus 10 px (notes 20 px);
+  ellipse = about 71 % of width and height; diamond = half of width and height.
+  Short labels or big shapes for ellipses and diamonds.
+- **Edges** are straight, border to border on the line between the two
+  centres, label at the middle; they cross whatever lies between.
+- **Sizes**: text is about 7–8 px per character and 20 px per line at 14–16 px.
+
+`checkBoard` reports what breaks the contract in a reader's eyes, each with a
+size that would fix it: text squeezed below 11 px or not fitting, overlapping
+elements, elements sticking out of a frame or covering its title, elements off
+the board's width, edge labels longer than their arrow, edges running through
+other shapes. Agents get these after every whiteboard edit, and can look at the
+board (`whiteboard_view`).
 
 ## Geometry levels
 
@@ -99,6 +132,8 @@ board 1000x625
 - Seconds where nothing changed produce nothing. Icons, icon runs and groups aren't announced.
 - A change is announced only if it still holds in a second frame shortly after (default 0.5 s): a cursor crossing a label or a card mid-drag is never announced.
 - Consumers can always read the current full state (`state.board`), so nobody has to replay deltas.
+- A live capture (`capture/`, macOS) adds what was said, in time order with the board events:
+  `@00:12 SAY them "Let's ship the release on Friday."` — `them` = the call's audio, `me` = the microphone.
 
 ## Open questions (to iterate on)
 
